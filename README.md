@@ -73,7 +73,23 @@ rubric score run.jsonl --style section
 rubric score run.jsonl --style exact
 ```
 
-### 5. Audit inline arithmetic in answers
+### 6. CI regression gates (GitHub Actions / PR checks)
+
+Both `score` and `diff` can exit with code `1` when quality or latency thresholds fail:
+
+```bash
+# Block PRs if any question regresses, recall drops > 1 pp, or p95 rises > 2s
+rubric diff baseline.json candidate.json \
+  --fail-on-regression \
+  --min-recall-delta -1.0 \
+  --min-trap-delta 0 \
+  --max-p95-delta 2.0
+
+# Enforce single-run quality floor
+rubric score run.json --min-recall 95 --min-trap 90 --max-leaks 0
+```
+
+### 7. Audit inline arithmetic in answers
 
 ```bash
 rubric audit-math examples/sample_run_a.json

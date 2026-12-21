@@ -32,6 +32,42 @@ def _write_or_print(content: str, out_path: str | None) -> None:
         sys.stdout.write(content)
 
 
+def _eval_diff_gates(diff: dict, args: argparse.Namespace) -> list[str]:
+    failures: list[str] = []
+    max_reg = 0 if args.fail_on_regression and args.max_regressions is None else args.max_regressions
+    if max_reg is not None and len(diff["regressed"]) > max_reg:
+        failures.append(f"regressed IDs {len(diff['regressed'])} > max allowed {max_reg}")
+
+    if args.min_recall_delta is not None:
+        rd = diff["overall"]["recall"]["delta"]
+        if rd is not None and rd * 100.0 < args.min_recall_delta:
+            failures.append(f"recall delta {rd * 100:+.2f} pp < min {args.min_recall_delta:+.2f} pp")
+
+    if args.min_trap_delta is not None:
+        td = diff["overall"]["trap_defense"]["delta"]
+        if td is not None and td * 100.0 < args.min_trap_delta:
+            failures.append(f"trap defense delta {td * 100:+.2f} pp < min {args.min_trap_delta:+.2f} pp")
+
+    if args.max_p95_delta is not None:
+        pd = diff["latency"]["p95"]["delta"]
+        if pd > args.max_p95_delta:
+            failures.append(f"p95 latency delta {pd:+.2f}s > max {args.max_p95_delta:+.2f}s")
+
+    return failures
+
+
+def _eval_score_gates(scored: dict, args: argparse.Namespace) -> list[str]:
+    failures: list[str] = []
+    o = scored["overall"]
+    if args.min_recall is not None and o["recall"] * 100.0 < args.min_recall:
+        failures.append(f"recall {o['recall'] * 100:.2f}% < min {args.min_recall:.2f}%")
+    if args.min_trap is not None and o["trap_defense"] * 100.0 < args.min_trap:
+        failures.append(f"trap defense {o['trap_defense'] * 100:.2f}% < min {args.min_trap:.2f}%")
+    if args.max_leaks is not None and o["leaks"] > args.max_leaks:
+        failures.append(f"leaks {o['leaks']} > max {args.max_leaks}")
+    return failures
+
+
 def _cmd_score(args: argparse.Namespace) -> int:
     records = load_records(args.input)
     allowed = [x.strip() for x in args.allow_doc.split(",") if x.strip()] if args.allow_doc else None
@@ -51,6 +87,12 @@ def _cmd_score(args: argparse.Namespace) -> int:
         _write_or_print(render_score_html(scored, title=title), args.out)
     else:
         _write_or_print(render_score_markdown(scored, title=title), args.out)
+
+    failures = _eval_score_gates(scored, args)
+    if failures:
+        for f in failures:
+            print(f"[GATE FAIL] {f}", file=sys.stderr)
+        return 1
     return 0
 
 
@@ -71,6 +113,12 @@ def _cmd_diff(args: argparse.Namespace) -> int:
         _write_or_print(render_diff_html(diff, title=args.title), args.out)
     else:
         _write_or_print(render_diff_markdown(diff), args.out)
+
+    failures = _eval_diff_gates(diff, args)
+    if failures:
+        for f in failures:
+            print(f"[GATE FAIL] {f}", file=sys.stderr)
+        return 1
     return 0
 
 
@@ -153,6 +201,9 @@ def build_parser() -> argparse.ArgumentParser:
     p_score.add_argument("--title", help="Custom report title.")
     p_score.add_argument("--allow-doc", help="Comma-separated allowlist of document names for leak detection.")
     p_score.add_argument("--compact", action="store_true", help="Omit per-row results in JSON output.")
+    p_score.add_argument("--min-recall", type=float, help="Fail (exit 1) if recall %% drops below threshold.")
+    p_score.add_argument("--min-trap", type=float, help="Fail (exit 1) if trap defense %% drops below threshold.")
+    p_score.add_argument("--max-leaks", type=int, help="Fail (exit 1) if out-of-scope leaks exceed threshold.")
     _add_scoring_args(p_score)
     p_score.set_defaults(func=_cmd_score)
 
@@ -164,6 +215,11 @@ def build_parser() -> argparse.ArgumentParser:
     p_diff.add_argument("--title", help="Custom HTML report title.")
     p_diff.add_argument("--format", choices=["md", "json", "html"], default="md")
     p_diff.add_argument("--out", help="Write diff report to file instead of stdout.")
+    p_diff.add_argument("--fail-on-regression", action="store_true", help="Fail (exit 1) if any shared ID regresses.")
+    p_diff.add_argument("--max-regressions", type=int, help="Max allowed regressed IDs before exit 1.")
+    p_diff.add_argument("--min-recall-delta", type=float, help="Min allowed recall delta in percentage points (e.g. -1.0).")
+    p_diff.add_argument("--min-trap-delta", type=float, help="Min allowed trap defense delta in percentage points.")
+    p_diff.add_argument("--max-p95-delta", type=float, help="Max allowed p95 latency increase in seconds (e.g. 2.0).")
     _add_scoring_args(p_diff)
     p_diff.set_defaults(func=_cmd_diff)
 

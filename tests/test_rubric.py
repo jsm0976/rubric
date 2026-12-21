@@ -154,6 +154,23 @@ class MetricsDiffReportTests(unittest.TestCase):
             self.assertTrue(out_html.exists())
             self.assertIn("100.00%", out_html.read_text(encoding="utf-8"))
 
+    def test_ci_regression_gates(self) -> None:
+        a = str(ROOT / "examples" / "sample_run_a.json")
+        b = str(ROOT / "examples" / "sample_run_b.json")
+        # Improvement passes all gates.
+        self.assertEqual(
+            cli_main(["diff", a, b, "--fail-on-regression", "--min-recall-delta", "0", "--max-p95-delta", "0"]),
+            0,
+        )
+        # Reversed comparison triggers regression failure (exit code 1).
+        self.assertEqual(
+            cli_main(["diff", b, a, "--fail-on-regression", "--min-recall-delta", "-1", "--max-p95-delta", "1"]),
+            1,
+        )
+        # Single-run quality gate.
+        self.assertEqual(cli_main(["score", a, "--min-recall", "95"]), 1)
+        self.assertEqual(cli_main(["score", b, "--min-recall", "95", "--min-trap", "95"]), 0)
+
 
 if __name__ == "__main__":
     unittest.main()

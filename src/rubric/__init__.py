@@ -6,7 +6,7 @@ from rubric.loader import EvalRecord, load_records
 from rubric.metrics import score_run
 from rubric.numeric import check_arithmetic, is_derivable
 
-__version__ = "0.2.0"
+__version__ = "0.3.0"
 
 __all__ = [
     "EvalRecord",
