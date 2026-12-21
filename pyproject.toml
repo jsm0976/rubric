@@ -8,14 +8,13 @@ version = "0.1.0"
 description = "Citation-grounded RAG evaluation, arithmetic auditing, tail-latency diagnostics, and A/B regression diffing."
 readme = "README.md"
 requires-python = ">=3.11"
-license = { text = "MIT" }
+license = "MIT"
 authors = [{ name = "Seongmin Jang", email = "jsm0976@yonsei.ac.kr" }]
 keywords = ["rag", "evaluation", "citations", "llm-eval", "benchmarking", "grounding"]
 classifiers = [
   "Development Status :: 3 - Alpha",
   "Intended Audience :: Developers",
   "Intended Audience :: Science/Research",
-  "License :: OSI Approved :: MIT License",
   "Programming Language :: Python :: 3",
   "Programming Language :: Python :: 3.11",
   "Programming Language :: Python :: 3.12",
