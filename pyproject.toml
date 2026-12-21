@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "rubric-eval"
-version = "0.1.0"
+version = "0.2.0"
 description = "Citation-grounded RAG evaluation, arithmetic auditing, tail-latency diagnostics, and A/B regression diffing."
 readme = "README.md"
 requires-python = ">=3.11"

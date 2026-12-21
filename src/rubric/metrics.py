@@ -6,7 +6,7 @@ import math
 from collections import defaultdict
 from typing import Any, Iterable, Sequence
 
-from rubric.citations import score_citations
+from rubric.citations import CitationStyle, score_citations
 from rubric.loader import EvalRecord
 
 
@@ -30,6 +30,7 @@ def score_run(
     latency_budget_sec: float = 90.0,
     allowed_docs: Iterable[str] | None = None,
     gray_zone_marker: str = "회색지대",
+    style: CitationStyle = "auto",
 ) -> dict[str, Any]:
     """Score a full evaluation run deterministically.
 
@@ -60,6 +61,7 @@ def score_run(
                 rec.gold,
                 over_cite_slack=over_cite_slack,
                 allowed_docs=allowed_list,
+                style=style,
             )
             recall = float(cit["recall"]) if within_budget else 0.0
             precision = float(cit["precision"]) if within_budget else 0.0

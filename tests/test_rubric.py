@@ -9,10 +9,10 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
-from rubric import check_arithmetic, diff_runs, is_derivable, load_records, score_run
+from rubric import check_arithmetic, diagnose_run, diff_runs, is_derivable, load_records, score_run
 from rubric.citations import match_score, parse_citation, score_citations
 from rubric.cli import main as cli_main
-from rubric.report import render_diff_markdown, render_score_html, render_score_markdown
+from rubric.report import render_diagnose_markdown, render_diff_html, render_diff_markdown, render_score_html, render_score_markdown
 
 
 class CitationTests(unittest.TestCase):
@@ -35,6 +35,14 @@ class CitationTests(unittest.TestCase):
         self.assertEqual(match_score(gold, gold), 1.0)
         self.assertEqual(match_score("서울특별시 주차장 설치 및 관리 조례 제8조 제2항", gold), 0.5)
         self.assertEqual(match_score("서울특별시 도시공원 조례 제8조 제1항", gold), 0.0)
+
+    def test_section_and_exact_styles(self) -> None:
+        self.assertEqual(match_score("paper.pdf#p12", "paper.pdf#p12"), 1.0)
+        self.assertEqual(match_score("paper.pdf#p12", "paper.pdf#p14"), 0.5)
+        self.assertEqual(match_score("paper.pdf#p12", "other.pdf#p12"), 0.0)
+        self.assertEqual(match_score("docs/guide.md §3.2", "docs/guide.md §3.2"), 1.0)
+        self.assertEqual(match_score("docs/guide.md §3.2", "docs/guide.md §4.1"), 0.5)
+        self.assertEqual(match_score("paper.pdf#p12", "paper.pdf#p14", style="exact"), 0.0)
 
     def test_over_citation_penalty_and_leak(self) -> None:
         res = score_citations(
@@ -110,6 +118,17 @@ class MetricsDiffReportTests(unittest.TestCase):
         html_score = render_score_html(sb, title="Sample Report")
         self.assertIn("<!doctype html>", html_score)
         self.assertIn("Latency Distribution", html_score)
+        html_diff = render_diff_html(diff)
+        self.assertIn("rubric A/B diff", html_diff)
+        self.assertIn("S001", html_diff)
+
+        diag = diagnose_run(rec_a, sa, limit=5)
+        self.assertEqual(diag["counts"]["soft_refusal_trap_misses"], 1)
+        self.assertEqual(diag["soft_refusal_trap_misses"][0]["id"], "S005")
+        self.assertEqual(diag["counts"]["over_cited"], 1)
+        self.assertEqual(diag["counts"]["math_issues"], 1)
+        md_diag = render_diagnose_markdown(diag)
+        self.assertIn("Soft-Refusal Trap Misses", md_diag)
 
     def test_jsonl_loader_and_cli_outputs(self) -> None:
         with tempfile.TemporaryDirectory() as td:

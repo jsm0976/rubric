@@ -39,10 +39,11 @@ rubric score examples/sample_run_a.json --format html --out out/report.html
 rubric score run.jsonl --slack 2 --budget 90 --allow-doc "Doc A,Doc B"
 ```
 
-### 2. Run an A/B regression diff
+### 2. Run an A/B regression diff (`md`, `json`, or standalone `html`)
 
 ```bash
 rubric diff examples/sample_run_a.json examples/sample_run_b.json --label-a baseline --label-b v2
+rubric diff examples/sample_run_a.json examples/sample_run_b.json --format html --out out/diff.html
 ```
 
 Outputs overall deltas, latency percentile deltas, per-type shifts, and exact **fixed / regressed question IDs**:
@@ -55,7 +56,24 @@ Trap Defense:      33.33% -> 100.00% (+66.67 pp)
 p95 Latency:       18.20s ->   6.40s (-11.80s)
 ```
 
-### 3. Audit inline arithmetic in answers
+### 3. Diagnose failure modes & worst slices
+
+```bash
+rubric diagnose examples/sample_run_a.json
+```
+
+Surfaces **worst-performing slices**, **soft-refusal trap misses** (prose says *"no rule / 규정이 없습니다"* yet still cites documents), **over-cited items**, **false refusals**, **tail-latency outliers**, **math issues**, and **out-of-scope leaks**.
+
+### 4. Pluggable citation styles (`--style auto | kr-legal | section | exact`)
+
+Works beyond Korean statutes — supports academic/technical anchors out of the box (`paper.pdf#p12`, `docs/guide.md §3.2`, `RFC 9110 §9.3`):
+
+```bash
+rubric score run.jsonl --style section
+rubric score run.jsonl --style exact
+```
+
+### 5. Audit inline arithmetic in answers
 
 ```bash
 rubric audit-math examples/sample_run_a.json
@@ -115,9 +133,11 @@ Tested locally against the three private evaluation reports from `Fact Law` (raw
 | TestSet 2 | 1,000 | 96.22% | 69.99% | 78.10% | 51.12% | 112 | 97.00% / 97.33% | 5.52s | 12.85s | 29.06s | 0 |
 | TestSet 3 (pre-V2.4) | 500 | 92.65% | 68.99% | 76.23% | 49.50% | 54 | 88.00% / 92.00% | 5.05s | 20.43s | 4,070.47s | 0 |
 
-Running `rubric` across those 2,500 real outputs immediately uncovered two things:
+Running `rubric` across those 2,500 real outputs immediately uncovered four concrete findings:
 1. An **~8.7 pp gap** between paragraph-exact `strict_precision` (`67.88%`) and article-level `soft_precision` (`76.61%`) that had been merged under a single precision column.
-2. Three prose-math edge cases (`%` multipliers and fraction division `100/1,000 ÷ 25/1,000 = 4`), now fixed and locked in by unit tests.
+2. **4 of 6 `근거없음-가상규정` failures** on TestSet 3 were *soft-refusal misses* (the prose correctly stated there was no rule, yet still attached 2–6 citations instead of refusing cleanly).
+3. The TestSet 3 tail-latency spike came from **consecutive IDs (`W0307..W0311`, ~4,071s)** — pointing to a single API/network stall burst rather than intrinsically slow questions.
+4. Three prose-math edge cases (`%` multipliers and fraction division `100/1,000 ÷ 25/1,000 = 4`), now fixed and locked in by unit tests.
 
 ---
 
@@ -129,13 +149,14 @@ python -m unittest discover -s tests -v
 
 ```text
 src/rubric/
-  citations.py   # Korean legal + generic citation parsing, matching, penalties
+  citations.py   # Multi-style citation parsing (kr-legal / section / exact), penalties
   metrics.py     # Overall metrics, latency percentiles, per-type breakdown
   numeric.py     # Safe recursive-descent arithmetic checker & derivability check
+  diagnose.py    # Worst slices, soft-refusal misses, over-cited items, tail outliers
   loader.py      # JSON / JSONL / report.rows loader
   diff.py        # A/B comparison & flipped question IDs
-  report.py      # Markdown & standalone HTML renderers
-  cli.py         # `rubric score | diff | audit-math`
+  report.py      # Markdown & standalone HTML renderers (score + diff)
+  cli.py         # `rubric score | diff | diagnose | audit-math`
 ```
 
 ---
