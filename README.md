@@ -1,5 +1,10 @@
 # rubric
 
+[![PyPI](https://img.shields.io/pypi/v/rubric-rag.svg)](https://pypi.org/project/rubric-rag/)
+[![CI](https://github.com/jsm0976/rubric/actions/workflows/ci.yml/badge.svg)](https://github.com/jsm0976/rubric/actions/workflows/ci.yml)
+[![Python](https://img.shields.io/pypi/pyversions/rubric-rag.svg)](https://pypi.org/project/rubric-rag/)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+
 > Zero-dependency Python toolkit for **citation-grounded RAG evaluation**, **arithmetic auditing**, **tail-latency diagnostics**, and **A/B regression diffing**.
 
 Named after the red-ink headings in medieval manuscripts — and their modern meaning as an explicit scoring standard — `rubric` extracts the deterministic evaluation machinery originally built for [Fact Law](https://github.com/hwcho1120/AI-Q-A) (2nd Place, 2026 AI-Roundup) into a clean, API-free package that works with any RAG output file (`JSON` / `JSONL`).
