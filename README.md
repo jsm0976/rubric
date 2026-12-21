@@ -22,6 +22,12 @@ Average scores hide the bugs that break high-stakes RAG systems:
 Pure Python stdlib (`>= 3.11`), zero runtime dependencies.
 
 ```bash
+pip install rubric-rag
+```
+
+Or from source:
+
+```bash
 git clone https://github.com/jsm0976/rubric.git
 cd rubric
 pip install -e .
