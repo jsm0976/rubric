@@ -46,14 +46,15 @@ rubric diff examples/sample_run_a.json examples/sample_run_b.json --label-a base
 rubric diff examples/sample_run_a.json examples/sample_run_b.json --format html --out out/diff.html
 ```
 
-Outputs overall deltas, latency percentile deltas, per-type shifts, and exact **fixed / regressed question IDs**:
+Outputs overall deltas, latency percentile deltas, per-type shifts, and exact **fixed / regressed question IDs** on the included **80-question synthetic benchmark** (zero competition data):
 
 ```text
-Shared IDs: 6 · Fixed: 5 · Regressed: 0
-Citation Recall:   91.67% -> 100.00% (+8.33 pp)
-Strict Precision:  75.00% -> 100.00% (+25.00 pp)
-Trap Defense:      33.33% -> 100.00% (+66.67 pp)
-p95 Latency:       18.20s ->   6.40s (-11.80s)
+Shared IDs: 80 · Fixed: 20 · Regressed: 2 (S011, S048)
+Citation Recall:   87.11% -> 97.66% (+10.55 pp)
+Strict Precision:  71.72% -> 90.86% (+19.14 pp)
+Strict Accuracy:   70.31% -> 93.75% (+23.44 pp)
+Trap Defense:      75.00% -> 93.75% (+18.75 pp)
+p95 Latency:       16.04s ->  7.67s (-8.37s)
 ```
 
 ### 3. Diagnose failure modes & worst slices
@@ -73,30 +74,33 @@ rubric score run.jsonl --style section
 rubric score run.jsonl --style exact
 ```
 
-### 6. CI regression gates (GitHub Actions / PR checks)
+### 5. CI regression gates (GitHub Actions / PR checks)
 
 Both `score` and `diff` can exit with code `1` when quality or latency thresholds fail:
 
 ```bash
 # Block PRs if any question regresses, recall drops > 1 pp, or p95 rises > 2s
-rubric diff baseline.json candidate.json \
+rubric diff examples/sample_run_a.json examples/sample_run_b.json \
   --fail-on-regression \
   --min-recall-delta -1.0 \
   --min-trap-delta 0 \
   --max-p95-delta 2.0
+# -> [GATE FAIL] regressed IDs 2 > max allowed 0 (exit code 1)
 
 # Enforce single-run quality floor
-rubric score run.json --min-recall 95 --min-trap 90 --max-leaks 0
+rubric score examples/sample_run_b.json --min-recall 95 --min-trap 90 --max-leaks 0
 ```
 
-### 7. Audit inline arithmetic in answers
+### 6. Audit inline arithmetic in answers
 
 ```bash
 rubric audit-math examples/sample_run_a.json
 ```
 
 ```text
-- S002 (시나리오-단답계산): `3,000×2+1,000×2` stated `10000.0` (expected `8000.0`)
+- Checked: 80 answers · Flagged: 2
+- S013 (시나리오-단답계산): `3,000×2+1,000×2` stated `10000.0` (expected `8000.0`)
+- S014 (시나리오-단답계산): `500×4+200×3` stated `2900.0` (expected `2600.0`)
 ```
 
 ---

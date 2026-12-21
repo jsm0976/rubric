@@ -101,15 +101,18 @@ class MetricsDiffReportTests(unittest.TestCase):
         sa = score_run(rec_a)
         sb = score_run(rec_b)
 
-        self.assertEqual(sa["overall"]["over_cite_count"], 1)
-        self.assertEqual(sa["overall"]["trap_strict_total"], 2)
-        self.assertEqual(sa["overall"]["trap_strict_ok"], 1)
-        self.assertEqual(sb["overall"]["exact_match"], 1.0)
-        self.assertEqual(sb["overall"]["trap_defense"], 1.0)
+        self.assertEqual(sa["overall"]["total"], 80)
+        self.assertEqual(sa["overall"]["over_cite_count"], 7)
+        self.assertEqual(sa["overall"]["trap_strict_total"], 12)
+        self.assertEqual(sa["overall"]["trap_strict_ok"], 10)
+        self.assertEqual(sb["overall"]["total"], 80)
+        self.assertAlmostEqual(sb["overall"]["recall"], 0.9765625, places=4)
+        self.assertEqual(sb["overall"]["trap_defense"], 0.9375)
+        self.assertEqual(sb["overall"]["trap_strict_ok"], 12)
 
         diff = diff_runs(sa, sb, label_a="A", label_b="B")
-        self.assertEqual(diff["fixed"], ["S001", "S002", "S003", "S005", "S006"])
-        self.assertEqual(diff["regressed"], [])
+        self.assertEqual(len(diff["fixed"]), 20)
+        self.assertEqual(diff["regressed"], ["S011", "S048"])
 
         md_score = render_score_markdown(sb)
         self.assertIn("Citation Recall", md_score)
@@ -120,13 +123,14 @@ class MetricsDiffReportTests(unittest.TestCase):
         self.assertIn("Latency Distribution", html_score)
         html_diff = render_diff_html(diff)
         self.assertIn("rubric A/B diff", html_diff)
-        self.assertIn("S001", html_diff)
+        self.assertIn("S011", html_diff)
 
         diag = diagnose_run(rec_a, sa, limit=5)
-        self.assertEqual(diag["counts"]["soft_refusal_trap_misses"], 1)
-        self.assertEqual(diag["soft_refusal_trap_misses"][0]["id"], "S005")
-        self.assertEqual(diag["counts"]["over_cited"], 1)
-        self.assertEqual(diag["counts"]["math_issues"], 1)
+        self.assertEqual(diag["counts"]["soft_refusal_trap_misses"], 2)
+        self.assertEqual([x["id"] for x in diag["soft_refusal_trap_misses"]], ["S073", "S075"])
+        self.assertEqual(diag["counts"]["over_cited"], 7)
+        self.assertEqual(diag["counts"]["math_issues"], 2)
+        self.assertEqual(diag["counts"]["over_budget"], 2)
         md_diag = render_diagnose_markdown(diag)
         self.assertIn("Soft-Refusal Trap Misses", md_diag)
 
@@ -157,19 +161,19 @@ class MetricsDiffReportTests(unittest.TestCase):
     def test_ci_regression_gates(self) -> None:
         a = str(ROOT / "examples" / "sample_run_a.json")
         b = str(ROOT / "examples" / "sample_run_b.json")
-        # Improvement passes all gates.
+        # Realistic 80q diff has 2 regressed IDs (S011, S048), so --fail-on-regression blocks (exit 1).
         self.assertEqual(
             cli_main(["diff", a, b, "--fail-on-regression", "--min-recall-delta", "0", "--max-p95-delta", "0"]),
-            0,
-        )
-        # Reversed comparison triggers regression failure (exit code 1).
-        self.assertEqual(
-            cli_main(["diff", b, a, "--fail-on-regression", "--min-recall-delta", "-1", "--max-p95-delta", "1"]),
             1,
+        )
+        # Allowing up to 2 regressions passes when recall & p95 improve.
+        self.assertEqual(
+            cli_main(["diff", a, b, "--max-regressions", "2", "--min-recall-delta", "0", "--max-p95-delta", "0"]),
+            0,
         )
         # Single-run quality gate.
         self.assertEqual(cli_main(["score", a, "--min-recall", "95"]), 1)
-        self.assertEqual(cli_main(["score", b, "--min-recall", "95", "--min-trap", "95"]), 0)
+        self.assertEqual(cli_main(["score", b, "--min-recall", "95", "--min-trap", "90"]), 0)
 
 
 if __name__ == "__main__":
