@@ -9,8 +9,13 @@ from rubric.loader import EvalRecord
 from rubric.numeric import check_arithmetic
 
 _SOFT_REFUSAL_CUE = re.compile(
-    r"(?:규정|조항|근거|기준|내용|명시)[^.。]{0,18}?(?:없습니다|없어|없으며|명시되어\s*있지\s*않|확인\s*불가|찾을\s*수\s*없)"
-    r"|(?:not\s+(?:specified|stated|mentioned|found)|no\s+(?:provision|rule|basis|evidence)|cannot\s+(?:be\s+)?determined)",
+    r"(?:규정|조항|근거|기준|내용|명시|조례|지침|혜택)[^.。]{0,22}?"
+    r"(?:없습니다|없어|없으며|존재하지\s*않|정해져\s*있지\s*않|정하고\s*있지\s*않|명시되어\s*있지\s*않|명시된\s*바\s*없|확인\s*불가|확인할\s*수\s*없|찾을\s*수\s*없|해당하지\s*않)"
+    r"|(?:(?:does|do|is|are)\s+not\s+(?:specify|state|mention|cover|address|provide|contain)|"
+    r"(?:doesn't|don't|isn't)\s+(?:specify|state|mention|cover|provide)|"
+    r"no\s+(?:explicit\s+)?(?:provision|rule|basis|evidence|regulation|policy|clause|guideline)|"
+    r"there\s+is\s+no\s+(?:rule|provision|basis|evidence|policy)|"
+    r"(?:cannot|can't|unable\s+to)\s+(?:be\s+)?(?:determined|confirmed|verified|found))",
     re.IGNORECASE,
 )
 

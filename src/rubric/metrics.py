@@ -4,10 +4,31 @@ from __future__ import annotations
 
 import math
 from collections import defaultdict
-from typing import Any, Iterable, Sequence
+from typing import Any, Callable, Iterable, Mapping, Sequence
 
 from rubric.citations import CitationStyle, score_citations
 from rubric.loader import EvalRecord
+
+JudgeFn = Callable[[EvalRecord], str | float | int | None]
+
+
+def _normalize_verdict(value: Any) -> str | None:
+    if value is None:
+        return None
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        if value >= 1.0:
+            return "CORRECT"
+        if value >= 0.5:
+            return "PARTIAL"
+        return "WRONG"
+    text = str(value).strip().upper()
+    if text in ("CORRECT", "PASS", "TRUE", "1"):
+        return "CORRECT"
+    if text in ("PARTIAL", "0.5"):
+        return "PARTIAL"
+    if text in ("WRONG", "FAIL", "FALSE", "0"):
+        return "WRONG"
+    return None
 
 
 def percentile(values: Sequence[float], q: float) -> float:
@@ -31,10 +52,13 @@ def score_run(
     allowed_docs: Iterable[str] | None = None,
     gray_zone_marker: str = "회색지대",
     style: CitationStyle = "auto",
+    aliases: Mapping[str, str] | None = None,
+    judge_fn: JudgeFn | None = None,
 ) -> dict[str, Any]:
     """Score a full evaluation run deterministically.
 
     Returns a dictionary containing `overall`, `latency`, `by_type`, and `rows`.
+    When ``judge_fn`` is supplied, it is invoked only for unjudged answerable items.
     """
     allowed_list = list(allowed_docs) if allowed_docs is not None else None
     per_row: list[dict[str, Any]] = []
@@ -42,6 +66,9 @@ def score_run(
 
     for rec in records:
         within_budget = rec.error is None and rec.latency_sec <= latency_budget_sec
+        verdict = rec.verdict
+        if verdict is None and judge_fn is not None and not rec.is_trap:
+            verdict = _normalize_verdict(judge_fn(rec))
         base: dict[str, Any] = {
             "id": rec.id,
             "type": rec.qtype,
@@ -52,7 +79,7 @@ def score_run(
             "error": rec.error,
             "format_ok": rec.format_ok,
             "leak": rec.leak,
-            "verdict": rec.verdict,
+            "verdict": verdict,
         }
 
         if not rec.is_trap:
@@ -62,6 +89,7 @@ def score_run(
                 over_cite_slack=over_cite_slack,
                 allowed_docs=allowed_list,
                 style=style,
+                aliases=aliases,
             )
             recall = float(cit["recall"]) if within_budget else 0.0
             precision = float(cit["precision"]) if within_budget else 0.0

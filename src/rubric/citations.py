@@ -9,9 +9,11 @@ Supports multiple citation styles:
 
 from __future__ import annotations
 
+import json
 import re
 from dataclasses import dataclass
-from typing import Iterable, Literal, Sequence
+from pathlib import Path
+from typing import Iterable, Literal, Mapping, Sequence
 
 CitationStyle = Literal["auto", "kr-legal", "section", "exact"]
 
@@ -44,16 +46,42 @@ def normalize_text(value: str) -> str:
     return _WS.sub(" ", value.strip()).lower()
 
 
-def parse_citation(raw: str, *, style: CitationStyle = "auto") -> ParsedCitation:
-    """Parse a citation according to ``style``."""
+def load_aliases(path: str | Path) -> dict[str, str]:
+    """Load a JSON mapping of document aliases to canonical names."""
+    raw = json.loads(Path(path).read_text(encoding="utf-8"))
+    if not isinstance(raw, dict):
+        raise ValueError("Alias file must be a JSON object mapping alias -> canonical document name.")
+    return {normalize_text(str(k)): normalize_text(str(v)) for k, v in raw.items()}
+
+
+def _canonical_doc(doc: str, aliases: Mapping[str, str] | None = None) -> str:
+    norm = normalize_text(doc)
+    if not aliases:
+        return norm
+    # Support callers passing un-normalized alias dictionaries.
+    if norm in aliases:
+        return normalize_text(aliases[norm])
+    for k, v in aliases.items():
+        if normalize_text(k) == norm:
+            return normalize_text(v)
+    return norm
+
+
+def parse_citation(
+    raw: str,
+    *,
+    style: CitationStyle = "auto",
+    aliases: Mapping[str, str] | None = None,
+) -> ParsedCitation:
+    """Parse a citation according to ``style`` and optional document ``aliases``."""
     cleaned = _WS.sub(" ", raw.strip())
     if style == "exact":
-        return ParsedCitation(raw=cleaned, doc=normalize_text(cleaned), kind="exact")
+        return ParsedCitation(raw=cleaned, doc=_canonical_doc(cleaned, aliases), kind="exact")
 
     if style in ("auto", "kr-legal"):
         match = _KO_ARTICLE.match(cleaned)
         if match:
-            doc = normalize_text(match.group("doc"))
+            doc = _canonical_doc(match.group("doc"), aliases)
             annex = match.group("annex")
             if annex:
                 return ParsedCitation(
@@ -76,7 +104,7 @@ def parse_citation(raw: str, *, style: CitationStyle = "auto") -> ParsedCitation
                 is_annex=False,
             )
         if style == "kr-legal":
-            return ParsedCitation(raw=cleaned, doc=normalize_text(cleaned), kind="kr-legal")
+            return ParsedCitation(raw=cleaned, doc=_canonical_doc(cleaned, aliases), kind="kr-legal")
 
     if style in ("auto", "section"):
         sm = _SECTION_REF.match(cleaned)
@@ -84,15 +112,21 @@ def parse_citation(raw: str, *, style: CitationStyle = "auto") -> ParsedCitation
             anchor = sm.group("hash") or sm.group("sec")
             return ParsedCitation(
                 raw=cleaned,
-                doc=normalize_text(sm.group("doc")),
+                doc=_canonical_doc(sm.group("doc"), aliases),
                 kind="section",
                 article=normalize_text(anchor),
             )
 
-    return ParsedCitation(raw=cleaned, doc=normalize_text(cleaned), kind="exact")
+    return ParsedCitation(raw=cleaned, doc=_canonical_doc(cleaned, aliases), kind="exact")
 
 
-def match_score(predicted: str, expected: str, *, style: CitationStyle = "auto") -> float:
+def match_score(
+    predicted: str,
+    expected: str,
+    *,
+    style: CitationStyle = "auto",
+    aliases: Mapping[str, str] | None = None,
+) -> float:
     """Score how closely a predicted citation matches an expected citation.
 
     Returns:
@@ -100,8 +134,8 @@ def match_score(predicted: str, expected: str, *, style: CitationStyle = "auto")
         0.5 when document matches and article/section partially overlaps,
         0.0 otherwise.
     """
-    p = parse_citation(predicted, style=style)
-    g = parse_citation(expected, style=style)
+    p = parse_citation(predicted, style=style, aliases=aliases)
+    g = parse_citation(expected, style=style, aliases=aliases)
 
     if normalize_text(p.raw) == normalize_text(g.raw):
         return 1.0
@@ -153,6 +187,7 @@ def score_citations(
     over_cite_slack: int = 2,
     allowed_docs: Iterable[str] | None = None,
     style: CitationStyle = "auto",
+    aliases: Mapping[str, str] | None = None,
 ) -> dict[str, float | int | bool]:
     """Compute recall, strict/soft precision, F1, exact match, penalty score, and leak flag."""
     groups = normalize_gold_groups(gold)
@@ -171,7 +206,7 @@ def score_citations(
         }
 
     slot_scores = [
-        max((match_score(p, alt, style=style) for p in pred_list for alt in slot), default=0.0)
+        max((match_score(p, alt, style=style, aliases=aliases) for p in pred_list for alt in slot), default=0.0)
         for slot in groups
     ]
     recall = sum(slot_scores) / len(groups)
@@ -179,10 +214,10 @@ def score_citations(
     all_alts = [alt for slot in groups for alt in slot]
     if pred_list:
         exact_hits = sum(
-            1 for p in pred_list if any(match_score(p, alt, style=style) == 1.0 for alt in all_alts)
+            1 for p in pred_list if any(match_score(p, alt, style=style, aliases=aliases) == 1.0 for alt in all_alts)
         )
         soft_sum = sum(
-            max((match_score(p, alt, style=style) for alt in all_alts), default=0.0) for p in pred_list
+            max((match_score(p, alt, style=style, aliases=aliases) for alt in all_alts), default=0.0) for p in pred_list
         )
         precision = exact_hits / len(pred_list)
         soft_precision = soft_sum / len(pred_list)
@@ -199,8 +234,8 @@ def score_citations(
 
     leak = False
     if allowed_docs is not None:
-        allowed_norm = {normalize_text(d) for d in allowed_docs}
-        leak = any(parse_citation(p, style=style).doc not in allowed_norm for p in pred_list)
+        allowed_norm = {_canonical_doc(d, aliases) for d in allowed_docs}
+        leak = any(parse_citation(p, style=style, aliases=aliases).doc not in allowed_norm for p in pred_list)
 
     return {
         "recall": recall,

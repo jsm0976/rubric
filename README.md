@@ -65,18 +65,25 @@ rubric diagnose examples/sample_run_a.json
 
 Surfaces **worst-performing slices**, **soft-refusal trap misses** (prose says *"no rule / 규정이 없습니다"* yet still cites documents), **over-cited items**, **false refusals**, **tail-latency outliers**, **math issues**, and **out-of-scope leaks**.
 
-### 4. Pluggable citation styles (`--style auto | kr-legal | section | exact`)
+### 4. Pluggable citation styles & document aliases (`--style`, `--aliases`)
 
-Works beyond Korean statutes — supports academic/technical anchors out of the box (`paper.pdf#p12`, `docs/guide.md §3.2`, `RFC 9110 §9.3`):
+Works beyond Korean statutes — supports academic/technical anchors out of the box (`paper.pdf#p12`, `docs/guide.md §3.2`, `RFC 9110 §9.3`), plus alias normalization for inconsistent doc names:
 
 ```bash
-rubric score run.jsonl --style section
+rubric score run.jsonl --style section --aliases aliases.json
 rubric score run.jsonl --style exact
 ```
 
-### 5. CI regression gates (GitHub Actions / PR checks)
+```json
+{
+  "rfc9110": "RFC 9110",
+  "서울시 주차장 조례": "서울특별시 주차장 설치 및 관리 조례"
+}
+```
 
-Both `score` and `diff` can exit with code `1` when quality or latency thresholds fail:
+### 5. CI regression gates & PR comment format (GitHub Actions)
+
+Both `score` and `diff` can exit with code `1` when quality or latency thresholds fail, and `diff --format pr` renders a compact comment ready for `gh pr comment`:
 
 ```bash
 # Block PRs if any question regresses, recall drops > 1 pp, or p95 rises > 2s
@@ -86,6 +93,9 @@ rubric diff examples/sample_run_a.json examples/sample_run_b.json \
   --min-trap-delta 0 \
   --max-p95-delta 2.0
 # -> [GATE FAIL] regressed IDs 2 > max allowed 0 (exit code 1)
+
+# Generate a compact GitHub PR comment
+rubric diff examples/sample_run_a.json examples/sample_run_b.json --format pr --out pr_comment.md
 
 # Enforce single-run quality floor
 rubric score examples/sample_run_b.json --min-recall 95 --min-trap 90 --max-leaks 0
@@ -108,10 +118,14 @@ rubric audit-math examples/sample_run_a.json
 ## Python API
 
 ```python
-from rubric import load_records, score_run, diff_runs, check_arithmetic, is_derivable
+from rubric import load_aliases, load_records, score_run, diff_runs, check_arithmetic, is_derivable
 
 baseline = score_run(load_records("examples/sample_run_a.json"))
-candidate = score_run(load_records("examples/sample_run_b.json"))
+candidate = score_run(
+    load_records("examples/sample_run_b.json"),
+    aliases=load_aliases("aliases.json"),  # optional doc normalization
+    judge_fn=None,  # optional callable(EvalRecord) -> "CORRECT" | "PARTIAL" | "WRONG" | 1.0/0.5/0.0
+)
 report = diff_runs(baseline, candidate, label_a="baseline", label_b="v2")
 
 issues, _ = check_arithmetic("3,000 × 2 + 1,000 × 2 = 10,000원")

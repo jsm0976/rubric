@@ -137,6 +137,44 @@ def render_diff_markdown(diff: dict[str, Any]) -> str:
     return "\n".join(lines) + "\n"
 
 
+def render_diff_pr_comment(diff: dict[str, Any]) -> str:
+    """Render a concise GitHub PR comment summarizing an A/B diff."""
+    la = diff["labels"]["a"]
+    lb = diff["labels"]["b"]
+    reg_count = len(diff["regressed"])
+    fix_count = len(diff["fixed"])
+    status = "REGRESSION DETECTED" if reg_count else "PASS"
+
+    lines = [
+        f"### rubric A/B eval — **{status}** (`{la}` → `{lb}`)",
+        "",
+        f"Shared IDs: **{diff['shared_count']}** · Fixed: **+{fix_count}** · Regressed: **{reg_count}**",
+        "",
+        "| Metric | Baseline | Candidate | Delta |",
+        "| --- | ---: | ---: | ---: |",
+    ]
+    for key, label in (
+        ("recall", "Citation Recall"),
+        ("precision", "Strict Precision"),
+        ("trap_defense", "Trap Defense"),
+        ("strict_acc", "Strict Accuracy"),
+    ):
+        d = diff["overall"][key]
+        lines.append(f"| {label} | {_pct(d['a'])} | {_pct(d['b'])} | {_dpct(d['delta'])} |")
+    p95 = diff["latency"]["p95"]
+    lines.append(f"| p95 Latency | {_sec(p95['a'])} | {_sec(p95['b'])} | {_dsec(p95['delta'])} |")
+
+    if diff["regressed"]:
+        reg_preview = ", ".join(f"`{x}`" for x in diff["regressed"][:20])
+        lines += ["", f"**Regressed IDs ({reg_count}):** {reg_preview}"]
+    if diff["fixed"]:
+        fix_preview = ", ".join(f"`{x}`" for x in diff["fixed"][:20])
+        suffix = f" (+{fix_count - 20} more)" if fix_count > 20 else ""
+        lines += ["", f"**Fixed IDs ({fix_count}):** {fix_preview}{suffix}"]
+
+    return "\n".join(lines) + "\n"
+
+
 def render_score_html(scored: dict[str, Any], *, title: str = "rubric evaluation report") -> str:
     """Render a standalone warm-editorial HTML report with zero external dependencies."""
     o = scored["overall"]

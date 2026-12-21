@@ -8,6 +8,7 @@ import sys
 from pathlib import Path
 from typing import Sequence
 
+from rubric.citations import load_aliases
 from rubric.diagnose import diagnose_run
 from rubric.diff import diff_runs
 from rubric.loader import load_records
@@ -17,6 +18,7 @@ from rubric.report import (
     render_diagnose_markdown,
     render_diff_html,
     render_diff_markdown,
+    render_diff_pr_comment,
     render_score_html,
     render_score_markdown,
 )
@@ -71,12 +73,14 @@ def _eval_score_gates(scored: dict, args: argparse.Namespace) -> list[str]:
 def _cmd_score(args: argparse.Namespace) -> int:
     records = load_records(args.input)
     allowed = [x.strip() for x in args.allow_doc.split(",") if x.strip()] if args.allow_doc else None
+    aliases = load_aliases(args.aliases) if args.aliases else None
     scored = score_run(
         records,
         over_cite_slack=args.slack,
         latency_budget_sec=args.budget,
         allowed_docs=allowed,
         style=args.style,
+        aliases=aliases,
     )
     title = args.title or f"rubric score — {Path(args.input).name}"
 
@@ -99,8 +103,9 @@ def _cmd_score(args: argparse.Namespace) -> int:
 def _cmd_diff(args: argparse.Namespace) -> int:
     rec_a = load_records(args.baseline)
     rec_b = load_records(args.candidate)
-    score_a = score_run(rec_a, over_cite_slack=args.slack, latency_budget_sec=args.budget, style=args.style)
-    score_b = score_run(rec_b, over_cite_slack=args.slack, latency_budget_sec=args.budget, style=args.style)
+    aliases = load_aliases(args.aliases) if args.aliases else None
+    score_a = score_run(rec_a, over_cite_slack=args.slack, latency_budget_sec=args.budget, style=args.style, aliases=aliases)
+    score_b = score_run(rec_b, over_cite_slack=args.slack, latency_budget_sec=args.budget, style=args.style, aliases=aliases)
     diff = diff_runs(
         score_a,
         score_b,
@@ -111,6 +116,8 @@ def _cmd_diff(args: argparse.Namespace) -> int:
         _write_or_print(json.dumps(diff, ensure_ascii=False, indent=2) + "\n", args.out)
     elif args.format == "html":
         _write_or_print(render_diff_html(diff, title=args.title), args.out)
+    elif args.format == "pr":
+        _write_or_print(render_diff_pr_comment(diff), args.out)
     else:
         _write_or_print(render_diff_markdown(diff), args.out)
 
@@ -125,12 +132,14 @@ def _cmd_diff(args: argparse.Namespace) -> int:
 def _cmd_diagnose(args: argparse.Namespace) -> int:
     records = load_records(args.input)
     allowed = [x.strip() for x in args.allow_doc.split(",") if x.strip()] if args.allow_doc else None
+    aliases = load_aliases(args.aliases) if args.aliases else None
     scored = score_run(
         records,
         over_cite_slack=args.slack,
         latency_budget_sec=args.budget,
         allowed_docs=allowed,
         style=args.style,
+        aliases=aliases,
     )
     diag = diagnose_run(records, scored, limit=args.limit)
     if args.format == "json":
@@ -185,6 +194,7 @@ def _add_scoring_args(parser: argparse.ArgumentParser) -> None:
         default="auto",
         help="Citation parsing style (default: auto).",
     )
+    parser.add_argument("--aliases", help="Path to JSON mapping of document aliases to canonical names.")
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -213,7 +223,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_diff.add_argument("--label-a", help="Display name for baseline run.")
     p_diff.add_argument("--label-b", help="Display name for candidate run.")
     p_diff.add_argument("--title", help="Custom HTML report title.")
-    p_diff.add_argument("--format", choices=["md", "json", "html"], default="md")
+    p_diff.add_argument("--format", choices=["md", "json", "html", "pr"], default="md")
     p_diff.add_argument("--out", help="Write diff report to file instead of stdout.")
     p_diff.add_argument("--fail-on-regression", action="store_true", help="Fail (exit 1) if any shared ID regresses.")
     p_diff.add_argument("--max-regressions", type=int, help="Max allowed regressed IDs before exit 1.")
