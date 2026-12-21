@@ -1,0 +1,140 @@
+from __future__ import annotations
+
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "src"))
+
+from rubric import check_arithmetic, diff_runs, is_derivable, load_records, score_run
+from rubric.citations import match_score, parse_citation, score_citations
+from rubric.cli import main as cli_main
+from rubric.report import render_diff_markdown, render_score_html, render_score_markdown
+
+
+class CitationTests(unittest.TestCase):
+    def test_parse_korean_article_and_annex(self) -> None:
+        c = parse_citation("서울특별시 금연환경 조성 및 간접흡연 피해방지조례 제6조 제2항")
+        self.assertEqual(c.article, "6")
+        self.assertEqual(c.paragraph, "2")
+        self.assertFalse(c.is_annex)
+
+        c_sub = parse_citation("서울특별시 동물보호 조례 제7조의4 제1항")
+        self.assertEqual(c_sub.article, "7의4")
+        self.assertEqual(c_sub.paragraph, "1")
+
+        c_annex = parse_citation("서울특별시 도시공원 조례 별표 3")
+        self.assertTrue(c_annex.is_annex)
+        self.assertEqual(c_annex.article, "별표3")
+
+    def test_match_score_exact_partial_miss(self) -> None:
+        gold = "서울특별시 주차장 설치 및 관리 조례 제8조 제1항"
+        self.assertEqual(match_score(gold, gold), 1.0)
+        self.assertEqual(match_score("서울특별시 주차장 설치 및 관리 조례 제8조 제2항", gold), 0.5)
+        self.assertEqual(match_score("서울특별시 도시공원 조례 제8조 제1항", gold), 0.0)
+
+    def test_over_citation_penalty_and_leak(self) -> None:
+        res = score_citations(
+            [
+                "서울특별시 조례 제1조 제1항",
+                "서울특별시 조례 제1조 제2항",
+                "서울특별시 조례 제1조 제3항",
+                "강남구 조례 제1조 제1항",
+            ],
+            [["서울특별시 조례 제1조 제1항"]],
+            over_cite_slack=2,
+            allowed_docs=["서울특별시 조례"],
+        )
+        self.assertEqual(res["recall"], 1.0)
+        self.assertEqual(res["precision"], 0.25)
+        self.assertEqual(res["soft_precision"], 0.5)
+        self.assertTrue(res["over_cite"])
+        self.assertAlmostEqual(res["penalty_score"], 0.75)
+        self.assertTrue(res["leak"])
+
+
+class NumericTests(unittest.TestCase):
+    def test_date_masking_prevents_false_positive(self) -> None:
+        issues, _ = check_arithmetic("공고 기간은 6월 1일 + 7일 = 6월 8일입니다.")
+        self.assertEqual(issues, [])
+
+    def test_percent_and_fraction_division_prose(self) -> None:
+        issues1, _ = check_arithmetic("500대 × 40% = 200대가 됩니다.")
+        self.assertEqual(issues1, [])
+        issues2, _ = check_arithmetic("800대 × 1.5% = 12대로 산출됩니다.")
+        self.assertEqual(issues2, [])
+        issues3, _ = check_arithmetic("100/1,000 ÷ 25/1,000 = 4배입니다.")
+        self.assertEqual(issues3, [])
+
+    def test_catches_real_arithmetic_error(self) -> None:
+        issues, _ = check_arithmetic("어른 2명, 어린이 2명: 3,000 × 2 + 1,000 × 2 = 10,000원")
+        self.assertEqual(len(issues), 1)
+        self.assertEqual(issues[0].expected, 8000.0)
+        self.assertEqual(issues[0].stated, 10000.0)
+
+    def test_correct_arithmetic_passes(self) -> None:
+        issues, verified = check_arithmetic("3,000 * 2 + 2,000 * 2 + 1,000 * 2 = 12,000원")
+        self.assertEqual(issues, [])
+        self.assertIn(12000.0, verified)
+
+    def test_derivable_values(self) -> None:
+        self.assertTrue(is_derivable(12000, [3000, 2000, 1000], [2]))
+        self.assertTrue(is_derivable(6, [10]))  # majority: 10 // 2 + 1 = 6
+        self.assertFalse(is_derivable(987654, [3000, 1000], [2]))
+
+
+class MetricsDiffReportTests(unittest.TestCase):
+    def test_score_and_diff_sample_runs(self) -> None:
+        rec_a = load_records(ROOT / "examples" / "sample_run_a.json")
+        rec_b = load_records(ROOT / "examples" / "sample_run_b.json")
+        sa = score_run(rec_a)
+        sb = score_run(rec_b)
+
+        self.assertEqual(sa["overall"]["over_cite_count"], 1)
+        self.assertEqual(sa["overall"]["trap_strict_total"], 2)
+        self.assertEqual(sa["overall"]["trap_strict_ok"], 1)
+        self.assertEqual(sb["overall"]["exact_match"], 1.0)
+        self.assertEqual(sb["overall"]["trap_defense"], 1.0)
+
+        diff = diff_runs(sa, sb, label_a="A", label_b="B")
+        self.assertEqual(diff["fixed"], ["S001", "S002", "S003", "S005", "S006"])
+        self.assertEqual(diff["regressed"], [])
+
+        md_score = render_score_markdown(sb)
+        self.assertIn("Citation Recall", md_score)
+        md_diff = render_diff_markdown(diff)
+        self.assertIn("Flipped Question IDs", md_diff)
+        html_score = render_score_html(sb, title="Sample Report")
+        self.assertIn("<!doctype html>", html_score)
+        self.assertIn("Latency Distribution", html_score)
+
+    def test_jsonl_loader_and_cli_outputs(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            jl = Path(td) / "run.jsonl"
+            jl.write_text(
+                json.dumps(
+                    {
+                        "id": "J1",
+                        "type": "qa",
+                        "gold": [["Doc 제1조 제1항"]],
+                        "answer": "ok",
+                        "citations": ["Doc 제1조 제1항"],
+                        "sec": 2.5,
+                    },
+                    ensure_ascii=False,
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+            out_html = Path(td) / "report.html"
+            rc = cli_main(["score", str(jl), "--format", "html", "--out", str(out_html)])
+            self.assertEqual(rc, 0)
+            self.assertTrue(out_html.exists())
+            self.assertIn("100.00%", out_html.read_text(encoding="utf-8"))
+
+
+if __name__ == "__main__":
+    unittest.main()

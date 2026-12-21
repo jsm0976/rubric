@@ -1,0 +1,206 @@
+"""Render rubric score and A/B diff reports as Markdown or editorial HTML."""
+
+from __future__ import annotations
+
+import html
+from typing import Any
+
+
+def _pct(val: float | None) -> str:
+    return "—" if val is None else f"{val * 100:.2f}%"
+
+
+def _dpct(val: float | None) -> str:
+    if val is None:
+        return "—"
+    sign = "+" if val > 0 else ""
+    return f"{sign}{val * 100:.2f} pp"
+
+
+def _sec(val: float) -> str:
+    return f"{val:.2f}s"
+
+
+def _dsec(val: float) -> str:
+    sign = "+" if val > 0 else ""
+    return f"{sign}{val:.2f}s"
+
+
+def render_score_markdown(scored: dict[str, Any], *, title: str = "rubric evaluation report") -> str:
+    o = scored["overall"]
+    lat = scored["latency"]
+    lines = [
+        f"# {title}",
+        "",
+        f"- **Total:** {o['total']} ({o['answerable']} answerable · {o['traps']} traps)",
+        f"- **Integrity:** errors `{o['errors']}` · leaks `{o['leaks']}` · format OK `{o['format_ok']}/{o['total']}` · within `{o['latency_budget_sec']:.0f}s`: `{o['within_budget']}/{o['total']}`",
+        "",
+        "## Overall Metrics",
+        "",
+        "| Metric | Value |",
+        "| --- | ---: |",
+        f"| Citation Recall | {_pct(o['recall'])} |",
+        f"| Strict / Soft Precision | {_pct(o['precision'])} / {_pct(o['soft_precision'])} |",
+        f"| Citation F1 (Strict) | {_pct(o['f1'])} |",
+        f"| Exact Match | {_pct(o['exact_match'])} |",
+        f"| Penalty Score (slack={o['over_cite_slack']}) | {_pct(o['penalty_score'])} ({o['over_cite_count']} over-cited) |",
+        f"| Answer Accuracy (Strict / Soft) | {_pct(o['strict_acc'])} / {_pct(o['soft_acc'])} |",
+        f"| Trap Defense (All / Non-gray) | {_pct(o['trap_defense'])} ({o['trap_ok']}/{o['traps']}) / {_pct(o['trap_strict_defense'])} ({o['trap_strict_ok']}/{o['trap_strict_total']}) |",
+        f"| False Refusals | {o['false_refusal_count']} |",
+        "",
+        "## Latency Percentiles",
+        "",
+        "| Mean | p50 | p90 | p95 | p99 | Max | Over Budget |",
+        "| ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
+        f"| {_sec(lat['mean'])} | {_sec(lat['p50'])} | {_sec(lat['p90'])} | {_sec(lat['p95'])} | {_sec(lat['p99'])} | {_sec(lat['max'])} | {o['over_budget']} |",
+    ]
+
+    if scored["by_type"]:
+        lines += [
+            "",
+            "## Breakdown by Type",
+            "",
+            "| Type | Kind | n | Primary Score | Recall | Precision | False Refusal |",
+            "| --- | --- | ---: | ---: | ---: | ---: | ---: |",
+        ]
+        for qtype, info in scored["by_type"].items():
+            if info["kind"] == "trap":
+                lines.append(
+                    f"| {qtype} | trap | {info['count']} | {_pct(info['trap_rate'])} ({info['trap_ok']}/{info['count']}) | — | — | — |"
+                )
+            else:
+                primary = info["strict_acc"] if info["strict_acc"] is not None else info["recall"]
+                lines.append(
+                    f"| {qtype} | answerable | {info['count']} | {_pct(primary)} | {_pct(info['recall'])} | {_pct(info['precision'])} | {info['false_refusal']} |"
+                )
+
+    return "\n".join(lines) + "\n"
+
+
+def render_diff_markdown(diff: dict[str, Any]) -> str:
+    la = diff["labels"]["a"]
+    lb = diff["labels"]["b"]
+    lines = [
+        f"# rubric A/B diff: `{la}` → `{lb}`",
+        "",
+        f"- **Shared IDs:** {diff['shared_count']} · **Fixed:** {len(diff['fixed'])} · **Regressed:** {len(diff['regressed'])}",
+        "",
+        "## Overall Delta",
+        "",
+        f"| Metric | {la} | {lb} | Delta |",
+        "| --- | ---: | ---: | ---: |",
+    ]
+    labels = {
+        "recall": "Citation Recall",
+        "precision": "Strict Precision",
+        "f1": "Citation F1",
+        "exact_match": "Exact Match",
+        "penalty_score": "Penalty Score",
+        "strict_acc": "Strict Accuracy",
+        "soft_acc": "Soft Accuracy",
+        "trap_defense": "Trap Defense (All)",
+        "trap_strict_defense": "Trap Defense (Strict)",
+    }
+    for key, name in labels.items():
+        d = diff["overall"][key]
+        lines.append(f"| {name} | {_pct(d['a'])} | {_pct(d['b'])} | {_dpct(d['delta'])} |")
+
+    lines += [
+        "",
+        "## Latency Delta",
+        "",
+        f"| Percentile | {la} | {lb} | Delta |",
+        "| --- | ---: | ---: | ---: |",
+    ]
+    for key in ("mean", "p50", "p90", "p95", "p99", "max"):
+        d = diff["latency"][key]
+        lines.append(f"| {key} | {_sec(d['a'])} | {_sec(d['b'])} | {_dsec(d['delta'])} |")
+
+    if diff["by_type"]:
+        lines += [
+            "",
+            "## Type Breakdown Delta",
+            "",
+            f"| Type | Metric | {la} | {lb} | Delta |",
+            "| --- | --- | ---: | ---: | ---: |",
+        ]
+        for qtype, info in diff["by_type"].items():
+            lines.append(
+                f"| {qtype} | {info['metric']} | {_pct(info['a'])} | {_pct(info['b'])} | {_dpct(info['delta'])} |"
+            )
+
+    if diff["fixed"] or diff["regressed"]:
+        lines += ["", "## Flipped Question IDs", ""]
+        lines.append(f"- **Fixed ({len(diff['fixed'])}):** {', '.join(diff['fixed'][:30]) or 'none'}")
+        lines.append(f"- **Regressed ({len(diff['regressed'])}):** {', '.join(diff['regressed'][:30]) or 'none'}")
+
+    return "\n".join(lines) + "\n"
+
+
+def render_score_html(scored: dict[str, Any], *, title: str = "rubric evaluation report") -> str:
+    """Render a standalone warm-editorial HTML report with zero external dependencies."""
+    o = scored["overall"]
+    lat = scored["latency"]
+    esc = html.escape
+
+    type_rows = []
+    for qtype, info in scored["by_type"].items():
+        if info["kind"] == "trap":
+            type_rows.append(
+                f"<tr><td>{esc(qtype)}</td><td>trap</td><td class='num'>{info['count']}</td>"
+                f"<td class='num'>{_pct(info['trap_rate'])}</td><td class='num'>—</td>"
+                f"<td class='num'>—</td><td class='num'>—</td></tr>"
+            )
+        else:
+            primary = info["strict_acc"] if info["strict_acc"] is not None else info["recall"]
+            type_rows.append(
+                f"<tr><td>{esc(qtype)}</td><td>answerable</td><td class='num'>{info['count']}</td>"
+                f"<td class='num'>{_pct(primary)}</td><td class='num'>{_pct(info['recall'])}</td>"
+                f"<td class='num'>{_pct(info['precision'])}</td><td class='num'>{info['false_refusal']}</td></tr>"
+            )
+
+    return f"""<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{esc(title)}</title>
+<style>
+  body{{margin:0;background:#faf9f6;color:#181816;font:15px/1.65 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}}
+  .wrap{{max-width:860px;margin:0 auto;padding:44px 24px 64px}}
+  .kicker{{font:600 12px/1 ui-monospace,Menlo,Consolas,monospace;color:#1d3557;letter-spacing:.08em;text-transform:uppercase}}
+  h1{{margin:8px 0 6px;font-size:28px;letter-spacing:-.025em}}
+  .sub{{margin:0 0 28px;color:#76726a;font-size:14px}}
+  .grid{{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:16px;padding:18px 0;border-top:1px solid #e4e1db;border-bottom:1px solid #e4e1db;margin-bottom:32px}}
+  .k{{font:700 20px/1.2 ui-monospace,Menlo,Consolas,monospace;color:#181816}}
+  .l{{font-size:12px;color:#76726a;margin-top:4px}}
+  h2{{margin:32px 0 12px;font-size:17px;border-bottom:1px solid #e4e1db;padding-bottom:6px}}
+  table{{width:100%;border-collapse:collapse;font-size:13px;background:#fff;border-top:1px solid #cbc6bc;border-bottom:1px solid #cbc6bc}}
+  th,td{{padding:9px 10px;border-bottom:1px solid #e4e1db;text-align:left}}
+  th{{background:#f2f0ec;font-weight:600}}
+  td.num,th.num{{text-align:right;font-family:ui-monospace,Menlo,Consolas,monospace}}
+  tr:last-child td{{border-bottom:none}}
+  @media(max-width:700px){{.grid{{grid-template-columns:repeat(2,minmax(0,1fr))}}}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="kicker">rubric</div>
+  <h1>{esc(title)}</h1>
+  <p class="sub">{o['total']} questions ({o['answerable']} answerable · {o['traps']} traps) · errors {o['errors']} · leaks {o['leaks']} · within {o['latency_budget_sec']:.0f}s: {o['within_budget']}/{o['total']}</p>
+  <div class="grid">
+    <div><div class="k">{_pct(o['recall'])}</div><div class="l">Citation Recall</div></div>
+    <div><div class="k">{_pct(o['f1'])}</div><div class="l">Citation F1</div></div>
+    <div><div class="k">{_pct(o['trap_defense'])}</div><div class="l">Trap Defense</div></div>
+    <div><div class="k">{_sec(lat['p95'])}</div><div class="l">p95 Latency (p50 {_sec(lat['p50'])})</div></div>
+  </div>
+  <h2>Latency Distribution</h2>
+  <table><thead><tr><th class="num">Mean</th><th class="num">p50</th><th class="num">p90</th><th class="num">p95</th><th class="num">p99</th><th class="num">Max</th><th class="num">Over Budget</th></tr></thead>
+  <tbody><tr><td class="num">{_sec(lat['mean'])}</td><td class="num">{_sec(lat['p50'])}</td><td class="num">{_sec(lat['p90'])}</td><td class="num">{_sec(lat['p95'])}</td><td class="num">{_sec(lat['p99'])}</td><td class="num">{_sec(lat['max'])}</td><td class="num">{o['over_budget']}</td></tr></tbody></table>
+  <h2>Breakdown by Type</h2>
+  <table><thead><tr><th>Type</th><th>Kind</th><th class="num">n</th><th class="num">Primary</th><th class="num">Recall</th><th class="num">Precision</th><th class="num">False Refusal</th></tr></thead>
+  <tbody>{''.join(type_rows)}</tbody></table>
+</div>
+</body>
+</html>
+"""

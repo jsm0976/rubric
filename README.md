@@ -1,0 +1,145 @@
+# rubric
+
+> Zero-dependency Python toolkit for **citation-grounded RAG evaluation**, **arithmetic auditing**, **tail-latency diagnostics**, and **A/B regression diffing**.
+
+Named after the red-ink headings in medieval manuscripts — and their modern meaning as an explicit scoring standard — `rubric` extracts the deterministic evaluation machinery originally built for [Fact Law](https://github.com/hwcho1120/AI-Q-A) (2nd Place, 2026 AI-Roundup) into a clean, API-free package that works with any RAG output file (`JSON` / `JSONL`).
+
+---
+
+## Why `rubric`?
+
+Average scores hide the bugs that break high-stakes RAG systems:
+
+- **Soft vs. strict citation precision:** Article-level partial credit can mask paragraph-level mismatches by nearly 9 percentage points. `rubric` reports **both** `strict_precision` and `soft_precision`, plus over-citation penalties (`len(gold) + slack`).
+- **Tail latency:** A `5.05s` median can coexist with a `53.24s` mean when 2% of requests stall past the timeout budget. `rubric` always reports `mean / p50 / p90 / p95 / p99 / max`.
+- **Rule-colliding trap sets:** Separates `trap_defense` (all unanswerable items) from `trap_strict_defense` (excluding gray-zone delegation items whose labels collide with scoring rules).
+- **Safe arithmetic auditing:** Evaluates inline equations in prose answers without `eval()`, masks Korean date expressions (`6월 1일 + 7일 = 6월 8일`), handles `%` multipliers (`500대 × 40% = 200대`), and respects fraction literals (`100/1,000 ÷ 25/1,000 = 4배`).
+
+---
+
+## Installation
+
+Pure Python stdlib (`>= 3.11`), zero runtime dependencies.
+
+```bash
+git clone https://github.com/jsm0976/rubric.git
+cd rubric
+pip install -e .
+```
+
+---
+
+## Quickstart
+
+### 1. Score a run (`md`, `json`, or standalone `html`)
+
+```bash
+rubric score examples/sample_run_a.json
+rubric score examples/sample_run_a.json --format html --out out/report.html
+rubric score run.jsonl --slack 2 --budget 90 --allow-doc "Doc A,Doc B"
+```
+
+### 2. Run an A/B regression diff
+
+```bash
+rubric diff examples/sample_run_a.json examples/sample_run_b.json --label-a baseline --label-b v2
+```
+
+Outputs overall deltas, latency percentile deltas, per-type shifts, and exact **fixed / regressed question IDs**:
+
+```text
+Shared IDs: 6 · Fixed: 5 · Regressed: 0
+Citation Recall:   91.67% -> 100.00% (+8.33 pp)
+Strict Precision:  75.00% -> 100.00% (+25.00 pp)
+Trap Defense:      33.33% -> 100.00% (+66.67 pp)
+p95 Latency:       18.20s ->   6.40s (-11.80s)
+```
+
+### 3. Audit inline arithmetic in answers
+
+```bash
+rubric audit-math examples/sample_run_a.json
+```
+
+```text
+- S002 (시나리오-단답계산): `3,000×2+1,000×2` stated `10000.0` (expected `8000.0`)
+```
+
+---
+
+## Python API
+
+```python
+from rubric import load_records, score_run, diff_runs, check_arithmetic, is_derivable
+
+baseline = score_run(load_records("examples/sample_run_a.json"))
+candidate = score_run(load_records("examples/sample_run_b.json"))
+report = diff_runs(baseline, candidate, label_a="baseline", label_b="v2")
+
+issues, _ = check_arithmetic("3,000 × 2 + 1,000 × 2 = 10,000원")
+grounded = is_derivable(12000, source_values=[3000, 2000, 1000], question_values=[2])
+```
+
+---
+
+## Input Schema
+
+Accepts a JSON list, an object with a `rows` array (compatible with `Fact Law` benchmark reports), or JSONL:
+
+```json
+{
+  "id": "S001",
+  "type": "scenario-conditional",
+  "question": "...",
+  "gold": [["Document A 제8조 제1항"]],
+  "answer": "...",
+  "citations": ["Document A 제8조 제1항"],
+  "verdict": "CORRECT",
+  "sec": 5.1
+}
+```
+
+- Set `"gold": []` for unanswerable / trap items.
+- Each inner list in `gold` represents one required slot containing acceptable alternatives.
+- `verdict` (`CORRECT` / `PARTIAL` / `WRONG` or `1.0` / `0.5` / `0.0`) is optional; citation metrics work fully without an LLM judge.
+
+---
+
+## Validation on Real Benchmark Reports (2,500 questions)
+
+Tested locally against the three private evaluation reports from `Fact Law` (raw competition datasets are **not** included in this repository):
+
+| Report | n | Recall | Strict Precision | Soft Precision | EM | Over-cited | Trap (All / Strict) | p50 | p95 | p99 | Math Flags |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| TestSet 1 | 1,000 | 97.05% | 67.88% | 76.61% | 45.62% | 96 | 96.50% / 97.73% | 5.21s | 10.84s | 27.78s | 0 |
+| TestSet 2 | 1,000 | 96.22% | 69.99% | 78.10% | 51.12% | 112 | 97.00% / 97.33% | 5.52s | 12.85s | 29.06s | 0 |
+| TestSet 3 (pre-V2.4) | 500 | 92.65% | 68.99% | 76.23% | 49.50% | 54 | 88.00% / 92.00% | 5.05s | 20.43s | 4,070.47s | 0 |
+
+Running `rubric` across those 2,500 real outputs immediately uncovered two things:
+1. An **~8.7 pp gap** between paragraph-exact `strict_precision` (`67.88%`) and article-level `soft_precision` (`76.61%`) that had been merged under a single precision column.
+2. Three prose-math edge cases (`%` multipliers and fraction division `100/1,000 ÷ 25/1,000 = 4`), now fixed and locked in by unit tests.
+
+---
+
+## Development
+
+```bash
+python -m unittest discover -s tests -v
+```
+
+```text
+src/rubric/
+  citations.py   # Korean legal + generic citation parsing, matching, penalties
+  metrics.py     # Overall metrics, latency percentiles, per-type breakdown
+  numeric.py     # Safe recursive-descent arithmetic checker & derivability check
+  loader.py      # JSON / JSONL / report.rows loader
+  diff.py        # A/B comparison & flipped question IDs
+  report.py      # Markdown & standalone HTML renderers
+  cli.py         # `rubric score | diff | audit-math`
+```
+
+---
+
+## License
+
+MIT © 2026 Seongmin Jang ([@jsm0976](https://github.com/jsm0976))
